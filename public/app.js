@@ -1,9 +1,9 @@
 /**
  * EduMemory — 65-maktab Davomat Tizimi
- * Frontend: PIN-kodlarsiz, Telegram WebApp / Avtomatik Rol aniqlash
- * 1. O'qituvchi Menyusi: Faqat 9-A sinfi
- * 2. Admin Menyusi: 9-A sinfi, Ma'muriyat nazorati va O'quvchilar CRUD
- * Qat'iy Time-Lock: 08:00 - 13:30 (13:30 muzlatiladi)
+ * Frontend: Telegram WebApp initData HMAC / Admin PIN Sessiya
+ * 1. O'qituvchi Menyusi: O'z sinfi, darslar kesimida davomat kiritish
+ * 2. Admin (Zavuch) Menyusi: Nazorat, O'quvchilar va O'qituvchilar CRUD, Zaxira
+ * Qat'iy Time-Lock: 08:00 - 18:30 (18:30 da muzlatiladi)
  */
 
 // ==========================================
@@ -67,6 +67,52 @@ function cyrillicToLatin(text) {
   return text.toLowerCase().split('').map(char => map[char] || char).join('');
 }
 
+function getTashkentTodayStr() {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Tashkent',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date());
+  } catch (e) {
+    return new Date().toISOString().split('T')[0];
+  }
+}
+
+function getTashkentNowParts() {
+  try {
+    const formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Tashkent',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23'
+    });
+    const parts = formatter.formatToParts(new Date());
+    const map = {};
+    parts.forEach(p => { map[p.type] = p.value; });
+    const dateStr = `${map.year}-${map.month}-${map.day}`;
+    const dayOfWeek = new Date(`${dateStr}T12:00:00+05:00`).getDay();
+    return {
+      dateStr,
+      hour: parseInt(map.hour, 10),
+      minute: parseInt(map.minute, 10),
+      dayOfWeek
+    };
+  } catch (e) {
+    const now = new Date();
+    return {
+      dateStr: now.toISOString().split('T')[0],
+      hour: now.getHours(),
+      minute: now.getMinutes(),
+      dayOfWeek: now.getDay()
+    };
+  }
+}
+
 // ==========================================
 // 2. DASTUR HOLATI (STATE)
 // ==========================================
@@ -74,7 +120,7 @@ const state = {
   classes: [],
   currentClassId: null,
   currentClassName: '',
-  currentDate: new Date().toISOString().split('T')[0],
+  currentDate: getTashkentTodayStr(),
   students: [],
   attendanceMap: {},
   botUsername: '',
@@ -84,10 +130,13 @@ const state = {
   teacherClassId: null,
   teacherClassName: null,
   userName: '',
+  authenticated: false,
+  authToken: sessionStorage.getItem('edumemory_auth_token') || '',
   isFrozen: false,
   freezeReason: null,
   selectedExcelFile: null,
   timetableData: [],
+  timetableClassId: null,
   timetableDays: {},
   timetableTimes: {},
   selectedTimetableDay: 1,
@@ -95,6 +144,24 @@ const state = {
   selectedSubject: '',
   selectedTeacher: ''
 };
+
+async function apiFetch(url, options = {}) {
+  const headers = new Headers(options.headers || {});
+  if (tg?.initData) {
+    headers.set('X-Telegram-Init-Data', tg.initData);
+  }
+  if (state.authToken) {
+    headers.set('Authorization', `Bearer ${state.authToken}`);
+  }
+  const res = await fetch(url, { ...options, headers });
+  if (res.status === 401 && url !== '/api/auth/me' && url !== '/api/auth/pin') {
+    state.authToken = '';
+    sessionStorage.removeItem('edumemory_auth_token');
+    state.authenticated = false;
+    showAuthModal(true, 'Sessiya muddati tugadi. Qayta kiring.');
+  }
+  return res;
+}
 
 // ==========================================
 // 3. DOM ELEMENTLARI
@@ -146,8 +213,18 @@ const saveTeacherBtn = document.getElementById('saveTeacherBtn');
 const openBackupBtn = document.getElementById('openBackupBtn');
 const backupModal = document.getElementById('backupModal');
 const backupModalDbType = document.getElementById('backupModalDbType');
+const downloadBackupBtn = document.getElementById('downloadBackupBtn');
 const triggerRestoreBtn = document.getElementById('triggerRestoreBtn');
 const restoreBackupFileInput = document.getElementById('restoreBackupFileInput');
+
+// Auth / PIN modal
+const authModal = document.getElementById('authModal');
+const authPinSection = document.getElementById('authPinSection');
+const authBlockedSection = document.getElementById('authBlockedSection');
+const authBlockedMessage = document.getElementById('authBlockedMessage');
+const authPinInput = document.getElementById('authPinInput');
+const authErrorText = document.getElementById('authErrorText');
+const submitAuthPinBtn = document.getElementById('submitAuthPinBtn');
 
 // Muzlatish holati banneri (Time-Lock)
 const freezeBanner = document.getElementById('freezeBanner');
@@ -233,48 +310,118 @@ function showToast(message, type = 'success') {
 }
 
 // ==========================================
-// 4. AVTOMATIK ROL VA FOYDALANUVCHI ANIQLASH (PIN-KODSIZ)
+// 4. AVTOMATIK ROL VA FOYDALANUVCHI ANIQLASH (TELEGRAM INITDATA / PIN)
 // ==========================================
+function showAuthModal(requiresPin, errorMsg = '') {
+  if (!authModal) return;
+  authModal.classList.remove('hidden');
+
+  if (tg?.initData) {
+    if (authPinSection) authPinSection.classList.add('hidden');
+    if (authBlockedSection) authBlockedSection.classList.remove('hidden');
+    if (authBlockedMessage) {
+      authBlockedMessage.textContent = errorMsg || 'Sizning Telegram akkauntingiz maktab xodimi sifatida ro‘yxatga olinmagan. Botda /start bosib telefon raqamingizni tasdiqlang.';
+    }
+  } else if (requiresPin) {
+    if (authPinSection) authPinSection.classList.remove('hidden');
+    if (authBlockedSection) authBlockedSection.classList.add('hidden');
+    if (authErrorText) {
+      if (errorMsg) {
+        authErrorText.textContent = errorMsg;
+        authErrorText.classList.remove('hidden');
+      } else {
+        authErrorText.classList.add('hidden');
+      }
+    }
+    setTimeout(() => authPinInput?.focus(), 50);
+  } else {
+    if (authPinSection) authPinSection.classList.add('hidden');
+    if (authBlockedSection) authBlockedSection.classList.remove('hidden');
+    if (authBlockedMessage) {
+      authBlockedMessage.textContent = errorMsg || 'Tizimga kirish faqat Telegram bot (@EduMemorBot) orqali ruxsat etilgan.';
+    }
+  }
+}
+
 async function resolveAuthAndRole() {
-  const urlParams = new URLSearchParams(window.location.search);
-  const paramRole = urlParams.get('role');
-  const paramClassId = urlParams.get('classId');
-  const paramClassName = urlParams.get('class');
-  const paramUserId = urlParams.get('userId');
-  const tgUserId = window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
-  const userId = paramUserId || tgUserId || '';
-
   try {
-    const query = new URLSearchParams({
-      userId: String(userId),
-      role: paramRole || '',
-      classId: paramClassId || '',
-      class: paramClassName || ''
-    }).toString();
-
-    const res = await fetch(`/api/auth/me?${query}`);
+    const res = await apiFetch('/api/auth/me');
     const data = await res.json();
 
-    if (data.success) {
+    if (data.success && data.authenticated) {
+      state.authenticated = true;
       state.userRole = data.role || 'teacher';
       state.teacherClassId = data.classId ? parseInt(data.classId, 10) : null;
       state.teacherClassName = data.className || null;
       state.userName = data.fullName || '';
+      if (authModal) authModal.classList.add('hidden');
+      applyRoleUI();
+      return true;
+    }
+
+    state.authenticated = false;
+    showAuthModal(Boolean(data.requiresPin), data.error || '');
+    return false;
+  } catch (err) {
+    console.warn('Auth tekshiruvida xatolik:', err);
+    state.authenticated = false;
+    showAuthModal(true, 'Server bilan aloqa o‘rnatilmadi.');
+    return false;
+  }
+}
+
+async function handlePinLogin() {
+  const pin = authPinInput?.value.trim() || '';
+  if (!pin) {
+    if (authErrorText) {
+      authErrorText.textContent = 'PIN-kodni kiriting';
+      authErrorText.classList.remove('hidden');
+    }
+    return;
+  }
+  if (submitAuthPinBtn) {
+    submitAuthPinBtn.disabled = true;
+    submitAuthPinBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Tekshirilmoqda...';
+  }
+  try {
+    const res = await fetch('/api/auth/pin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin })
+    });
+    const data = await res.json();
+    if (res.ok && data.success && data.token) {
+      state.authToken = data.token;
+      sessionStorage.setItem('edumemory_auth_token', data.token);
+      if (authPinInput) authPinInput.value = '';
+      if (authModal) authModal.classList.add('hidden');
+      await resolveAuthAndRole();
+      await fetchClasses();
+    } else {
+      if (authErrorText) {
+        authErrorText.textContent = data.error || 'PIN-kod noto‘g‘ri!';
+        authErrorText.classList.remove('hidden');
+      }
+      triggerHaptic('error');
     }
   } catch (err) {
-    console.warn('Avtomatik auth tekshiruvida xatolik:', err);
-    // URL orqali fallback
-    if (paramRole === 'admin') {
-      state.userRole = 'admin';
-    } else if (paramRole === 'teacher' || paramClassId || paramClassName) {
-      state.userRole = 'teacher';
-      state.teacherClassName = paramClassName || '9-A';
-    } else {
-      state.userRole = 'admin';
+    if (authErrorText) {
+      authErrorText.textContent = 'Server bilan bog‘lanishda xatolik';
+      authErrorText.classList.remove('hidden');
+    }
+  } finally {
+    if (submitAuthPinBtn) {
+      submitAuthPinBtn.disabled = false;
+      submitAuthPinBtn.innerHTML = '<i class="fa-solid fa-right-to-bracket"></i> Tizimga kirish';
     }
   }
+}
 
-  applyRoleUI();
+if (submitAuthPinBtn) submitAuthPinBtn.onclick = handlePinLogin;
+if (authPinInput) {
+  authPinInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') handlePinLogin();
+  });
 }
 
 function updateSaveBtnLabel() {
@@ -432,7 +579,7 @@ function updateFreezeUI() {
       saveAttendanceBtn.disabled = false;
       saveAttendanceBtn.classList.remove('opacity-50', 'opacity-60', 'pointer-events-none');
     }
-    if (saveBtnText && !isAdmin) saveBtnText.textContent = 'Davomatni saqlash';
+    updateSaveBtnLabel();
   }
 }
 
@@ -464,8 +611,9 @@ async function fetchConfig() {
 // 6. SINFLAR VA ROLGA KO'RA TANLASH
 // ==========================================
 async function fetchClasses() {
+  if (!state.authenticated) return;
   try {
-    const res = await fetch('/api/classes');
+    const res = await apiFetch('/api/classes');
     const result = await res.json();
 
     if (!result.success || !result.data || result.data.length === 0) {
@@ -478,7 +626,6 @@ async function fetchClasses() {
 
     // Rolga ko'ra boshlang'ich sinfni tanlash:
     if (state.userRole === 'teacher') {
-      // O'qituvchiga faqat uning sinfi ochiladi
       let teacherTarget = null;
       if (state.teacherClassId) {
         teacherTarget = state.classes.find(c => c.id === state.teacherClassId);
@@ -486,15 +633,14 @@ async function fetchClasses() {
         teacherTarget = state.classes.find(c => c.name.toLowerCase() === state.teacherClassName.toLowerCase());
       }
       if (!teacherTarget) {
-        teacherTarget = state.classes[0]; // Fallback (9-A)
+        teacherTarget = state.classes[0];
       }
-      selectClass(teacherTarget.id, teacherTarget.name);
+      await selectClass(teacherTarget.id, teacherTarget.name);
     } else {
-      // Adminga 9-A sinfi ko'rsatiladi
       renderClassesTabs();
       const currentStillExists = state.classes.some((c) => c.id === state.currentClassId);
       if (!state.currentClassId || !currentStillExists) {
-        selectClass(state.classes[0].id, state.classes[0].name);
+        await selectClass(state.classes[0].id, state.classes[0].name);
       }
     }
   } catch (err) {
@@ -521,7 +667,7 @@ function renderClassesTabs() {
         <span class="w-7 h-7 rounded-xl ${isActive ? 'bg-white/20 text-white' : 'bg-blue-50 text-blue-600'} flex items-center justify-center text-xs font-bold">
           <i class="fa-solid fa-graduation-cap"></i>
         </span>
-        <span class="text-sm font-black tracking-wide">${cls.name}</span>
+        <span class="text-sm font-black tracking-wide">${escapeHtmlApp(cls.name)}</span>
       </div>
       <span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${
         isActive ? 'bg-white/25 text-white' : 'bg-slate-100 text-slate-600'
@@ -537,13 +683,21 @@ function renderClassesTabs() {
   });
 }
 
-function selectClass(classId, className) {
+async function selectClass(classId, className) {
+  const classChanged = state.currentClassId !== classId;
   state.currentClassId = classId;
   state.currentClassName = className;
+  if (classChanged) {
+    state.selectedLessonOrder = null;
+    state.selectedSubject = '';
+    state.selectedTeacher = '';
+  }
   if (currentClassNameEl) currentClassNameEl.textContent = className;
   applyRoleUI();
   renderClassesTabs();
-  fetchStudents();
+  await fetchTimetableData(classChanged);
+  renderTodayLessonsWidget();
+  await fetchStudents();
 }
 
 if (openAddClassBtn) {
@@ -553,7 +707,7 @@ if (openAddClassBtn) {
     if (!name || !name.trim()) return;
 
     try {
-      const res = await fetch('/api/classes', {
+      const res = await apiFetch('/api/classes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: name.trim().toUpperCase() })
@@ -563,7 +717,7 @@ if (openAddClassBtn) {
         triggerHaptic('success');
         showToast(`"${result.data.name}" sinfi muvaffaqiyatli qo‘shildi!`, 'success');
         await fetchClasses();
-        selectClass(result.data.id, result.data.name);
+        await selectClass(result.data.id, result.data.name);
       } else {
         throw new Error(result.error || 'Qo‘shib bo‘lmadi');
       }
@@ -577,20 +731,21 @@ if (openAddClassBtn) {
 // 7. O'QUVCHILAR RO'YXATI VA DAVOMATNI BELGILASH
 // ==========================================
 async function fetchStudents() {
-  if (!state.currentClassId) return;
+  if (!state.currentClassId || !state.authenticated) return;
 
   if (studentsContainer) {
     studentsContainer.innerHTML = `
       <div class="text-center py-12 text-slate-400 text-sm">
         <i class="fa-solid fa-spinner fa-spin text-2xl mb-2 text-blue-500"></i>
-        <p>${state.currentClassName} sinfi o‘quvchilari yuklanmoqda...</p>
+        <p>${escapeHtmlApp(state.currentClassName)} sinfi o‘quvchilari yuklanmoqda...</p>
       </div>
     `;
   }
 
   try {
-    const url = `/api/classes/${state.currentClassId}/students?date=${state.currentDate}`;
-    const res = await fetch(url);
+    const lessonOrder = state.selectedLessonOrder || 0;
+    const url = `/api/classes/${state.currentClassId}/students?date=${encodeURIComponent(state.currentDate)}&lessonOrder=${lessonOrder}`;
+    const res = await apiFetch(url);
     const result = await res.json();
 
     if (!result.success || !result.data) {
@@ -650,7 +805,7 @@ function renderStudentsList() {
       <div class="text-center py-12 bg-white rounded-2xl border border-dashed border-slate-300 p-6">
         <i class="fa-regular fa-folder-open text-3xl text-slate-300 mb-2"></i>
         <p class="text-xs text-slate-600 font-semibold mb-3">
-          ${query ? 'Qidiruv bo‘yicha o‘quvchi topilmadi' : `"${state.currentClassName}" sinfida hozircha o‘quvchilar mavjud emas.`}
+          ${query ? 'Qidiruv bo‘yicha o‘quvchi topilmadi' : `"${escapeHtmlApp(state.currentClassName)}" sinfida hozircha o‘quvchilar mavjud emas.`}
         </p>
         ${isAdmin ? `
           <button 
@@ -711,7 +866,7 @@ function renderStudentsList() {
           data-id="${student.id}"
           data-name="${escapeQuotes(student.full_name)}"
           data-class-id="${student.class_id}"
-          data-phone="${student.parent_phone || ''}"
+          data-phone="${escapeQuotes(student.parent_phone || '')}"
           title="O‘quvchini tahrirlash"
         >
           <i class="fa-solid fa-gear"></i>
@@ -735,23 +890,25 @@ function renderStudentsList() {
             ${index + 1}
           </span>
           <div>
-            <h3 class="text-xs font-bold text-slate-900 leading-tight">${student.full_name}</h3>
+            <h3 class="text-xs font-bold text-slate-900 leading-tight">${escapeHtmlApp(student.full_name)}</h3>
             <div class="flex items-center gap-2 mt-1">
               <span class="text-[11px] font-medium text-slate-600 flex items-center gap-1">
                 <i class="fa-solid fa-phone text-[9px] text-slate-400"></i>
-                <span>${formatPhoneDisplay(student.parent_phone)}</span>
+                <span>${escapeHtmlApp(formatPhoneDisplay(student.parent_phone))}</span>
               </span>
+              ${isAdmin ? `
               <!-- Telefonni tezkor to'g'rilash (Qalamcha ✏️) -->
               <button 
                 type="button" 
                 class="quick-edit-phone-btn text-blue-600 hover:text-blue-800 p-0.5 transition"
                 data-id="${student.id}"
                 data-name="${escapeQuotes(student.full_name)}"
-                data-phone="${student.parent_phone || ''}"
+                data-phone="${escapeQuotes(student.parent_phone || '')}"
                 title="Ota-ona telefon raqamini to‘g‘rilash"
               >
                 <i class="fa-solid fa-pen text-[10px]"></i>
               </button>
+              ` : ''}
             </div>
           </div>
         </div>
@@ -905,7 +1062,7 @@ function attachStudentCardListeners() {
       if (newPhone === null) return; // Bekor qilindi
 
       try {
-        const res = await fetch(`/api/students/${id}/phone`, {
+        const res = await apiFetch(`/api/students/${id}/phone`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ phone: newPhone.trim() })
@@ -1121,12 +1278,14 @@ async function saveAttendance() {
   }
 
   try {
-    const res = await fetch('/api/attendance', {
+    const res = await apiFetch('/api/attendance', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         classId: state.currentClassId,
         date: state.currentDate,
+        lessonOrder: state.selectedLessonOrder || 0,
+        subject: state.selectedSubject || '',
         records: records
       })
     });
@@ -1175,7 +1334,7 @@ if (openAdminSummaryBtn) {
     if (adminSummaryModal) adminSummaryModal.classList.remove('hidden');
 
     try {
-      const res = await fetch(`/api/admin/summary?date=${state.currentDate}`);
+      const res = await apiFetch(`/api/admin/summary?date=${encodeURIComponent(state.currentDate)}`);
       const data = await res.json();
 
       if (!data.success) {
@@ -1206,7 +1365,7 @@ if (openAdminSummaryBtn) {
 
         div.innerHTML = `
           <div>
-            <div class="font-bold text-slate-900 text-xs">${item.name}-sinf</div>
+            <div class="font-bold text-slate-900 text-xs">${escapeHtmlApp(item.name)}-sinf</div>
             <div class="text-[10px] text-slate-500 mt-0.5">
               O‘quvchilar: <b>${item.student_count}</b> | Belgilandi: <b>${item.marked_count}</b>
             </div>
@@ -1302,7 +1461,7 @@ if (saveStudentFormBtn) {
     try {
       let res;
       if (studentId) {
-        res = await fetch(`/api/students/${studentId}`, {
+        res = await apiFetch(`/api/students/${studentId}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1312,7 +1471,7 @@ if (saveStudentFormBtn) {
           })
         });
       } else {
-        res = await fetch('/api/students', {
+        res = await apiFetch('/api/students', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1355,7 +1514,7 @@ async function deleteStudentAction(id, name) {
   if (!proceed) return;
 
   try {
-    const res = await fetch(`/api/students/${id}`, {
+    const res = await apiFetch(`/api/students/${id}`, {
       method: 'DELETE'
     });
     const result = await res.json();
@@ -1404,7 +1563,7 @@ if (dropZone) {
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
       const file = e.dataTransfer.files[0];
       state.selectedExcelFile = file;
-      if (fileNameLabel) fileNameLabel.innerHTML = `Tanlandi: <b>${file.name}</b> (${Math.round(file.size / 1024)} KB)`;
+      if (fileNameLabel) fileNameLabel.innerHTML = `Tanlandi: <b>${escapeHtmlApp(file.name)}</b> (${Math.round(file.size / 1024)} KB)`;
       triggerHaptic('light');
     }
   };
@@ -1415,7 +1574,7 @@ if (excelFileInput) {
     const file = e.target.files[0];
     if (file) {
       state.selectedExcelFile = file;
-      if (fileNameLabel) fileNameLabel.innerHTML = `Tanlandi: <b>${file.name}</b> (${Math.round(file.size / 1024)} KB)`;
+      if (fileNameLabel) fileNameLabel.innerHTML = `Tanlandi: <b>${escapeHtmlApp(file.name)}</b> (${Math.round(file.size / 1024)} KB)`;
       triggerHaptic('light');
     }
   };
@@ -1435,7 +1594,7 @@ if (submitExcelImportBtn) {
     submitExcelImportBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Yuklanmoqda...';
 
     try {
-      const res = await fetch('/api/import/excel', {
+      const res = await apiFetch('/api/import/excel', {
         method: 'POST',
         body: formData
       });
@@ -1475,7 +1634,7 @@ if (openExcelExportBtn) {
 }
 
 if (submitExcelExportBtn) {
-  submitExcelExportBtn.onclick = () => {
+  submitExcelExportBtn.onclick = async () => {
     const classId = exportClassSelect?.value;
     const month = exportMonthInput?.value;
 
@@ -1492,13 +1651,25 @@ if (submitExcelExportBtn) {
     showToast('Oylik jurnal shakllanmoqda, yuklab olish boshlandi...');
     if (excelExportModal) excelExportModal.classList.add('hidden');
 
-    const downloadUrl = `/api/export/excel?classId=${classId}&month=${month}`;
-    const a = document.createElement('a');
-    a.href = downloadUrl;
-    a.download = `Davomat_${month}.xlsx`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    try {
+      const downloadUrl = `/api/export/excel?classId=${encodeURIComponent(classId)}&month=${encodeURIComponent(month)}`;
+      const res = await apiFetch(downloadUrl);
+      if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(errText || 'Yuklab olishda xatolik');
+      }
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = `Davomat_${month}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+    } catch (err) {
+      showToast(err.message || 'Excel yuklab olishda xatolik', 'error');
+    }
   };
 }
 
@@ -1515,11 +1686,11 @@ async function fetchTeachers() {
   `;
 
   try {
-    const res = await fetch('/api/teachers');
+    const res = await apiFetch('/api/teachers');
     const data = await res.json();
 
     if (!data.success || !Array.isArray(data.data)) {
-      teachersListContainer.innerHTML = `<div class="p-3 text-center text-rose-500 text-xs font-semibold">Yuklab bo‘lmadi: ${data.error || 'Noma‘lum xato'}</div>`;
+      teachersListContainer.innerHTML = `<div class="p-3 text-center text-rose-500 text-xs font-semibold">Yuklab bo‘lmadi: ${escapeHtmlApp(data.error || 'Noma‘lum xato')}</div>`;
       return;
     }
 
@@ -1563,7 +1734,7 @@ async function fetchTeachers() {
               <span class="font-bold text-xs text-slate-900 truncate">${escapeHtmlApp(t.full_name)}</span>
             </div>
             <div class="text-[11px] text-slate-600 flex items-center gap-1.5 flex-wrap">
-              <span class="font-medium"><i class="fa-solid fa-phone text-[10px] text-slate-400"></i> ${displayPhone}</span>
+              <span class="font-medium"><i class="fa-solid fa-phone text-[10px] text-slate-400"></i> ${escapeHtmlApp(displayPhone)}</span>
               ${statusHtml}
             </div>
           </div>
@@ -1610,7 +1781,7 @@ async function fetchTeachers() {
 
         triggerHaptic('warning');
         try {
-          const res = await fetch(`/api/teachers/${id}`, { method: 'DELETE' });
+          const res = await apiFetch(`/api/teachers/${id}`, { method: 'DELETE' });
           const resData = await res.json();
           if (resData.success) {
             showToast('O‘qituvchi muvaffaqiyatli o‘chirildi', 'success');
@@ -1634,7 +1805,7 @@ function resetTeacherForm() {
   if (teacherIdInput) teacherIdInput.value = '';
   if (teacherNameInput) teacherNameInput.value = '';
   if (teacherPhoneInput) teacherPhoneInput.value = '';
-  if (teacherClassSelect) teacherClassSelect.value = '1';
+  if (teacherClassSelect) teacherClassSelect.value = String(state.currentClassId || state.classes[0]?.id || '1');
   if (teacherFormTitle) teacherFormTitle.textContent = 'Rahbar biriktirish / o‘zgartirish';
   if (cancelTeacherEditBtn) cancelTeacherEditBtn.classList.add('hidden');
 }
@@ -1648,6 +1819,7 @@ if (cancelTeacherEditBtn) {
 if (openTeachersBtn) {
   openTeachersBtn.onclick = () => {
     triggerHaptic('light');
+    populateClassDropdown(teacherClassSelect, state.currentClassId);
     resetTeacherForm();
     if (teachersModal) teachersModal.classList.remove('hidden');
     fetchTeachers();
@@ -1659,7 +1831,7 @@ if (saveTeacherBtn) {
     const id = teacherIdInput ? teacherIdInput.value : '';
     const full_name = teacherNameInput ? teacherNameInput.value.trim() : '';
     const phone = teacherPhoneInput ? teacherPhoneInput.value.trim() : '';
-    const class_id = teacherClassSelect ? teacherClassSelect.value : '1';
+    const class_id = teacherClassSelect ? teacherClassSelect.value : (state.currentClassId || '1');
 
     if (!full_name) {
       showToast('O‘qituvchi F.I.SH ni kiriting', 'error');
@@ -1672,7 +1844,7 @@ if (saveTeacherBtn) {
     saveTeacherBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saqlanmoqda...';
 
     try {
-      const res = await fetch('/api/teachers', {
+      const res = await apiFetch('/api/teachers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id, full_name, phone, class_id })
@@ -1719,6 +1891,31 @@ if (openBackupBtn) {
   };
 }
 
+if (downloadBackupBtn) {
+  downloadBackupBtn.onclick = async () => {
+    triggerHaptic('light');
+    downloadBackupBtn.disabled = true;
+    try {
+      const res = await apiFetch('/api/backup/export');
+      if (!res.ok) throw new Error('Zaxirani yuklab bo‘lmadi');
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = `edumemory_backup_${state.currentDate}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+      showToast('Zaxira fayli yuklab olindi!', 'success');
+    } catch (err) {
+      showToast(err.message || 'Zaxira olishda xatolik', 'error');
+    } finally {
+      downloadBackupBtn.disabled = false;
+    }
+  };
+}
+
 if (triggerRestoreBtn && restoreBackupFileInput) {
   triggerRestoreBtn.onclick = () => {
     triggerHaptic('light');
@@ -1742,7 +1939,7 @@ if (triggerRestoreBtn && restoreBackupFileInput) {
       const text = await file.text();
       const backupData = JSON.parse(text);
 
-      const res = await fetch('/api/backup/restore', {
+      const res = await apiFetch('/api/backup/restore', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(backupData)
@@ -1773,8 +1970,8 @@ async function openTimetableModal() {
   triggerHaptic('light');
   if (timetableModal) timetableModal.classList.remove('hidden');
 
-  // Bugungi hafta kunini aniqlash (1=Du, ..., 6=Shan)
-  const todayDay = new Date().getDay();
+  // Bugungi hafta kunini aniqlash (Asia/Tashkent, 1=Du, ..., 6=Shan)
+  const todayDay = getTashkentNowParts().dayOfWeek;
   state.selectedTimetableDay = (todayDay >= 1 && todayDay <= 6) ? todayDay : 1;
 
   await fetchTimetableData();
@@ -1790,8 +1987,10 @@ if (adminTimetableBtn) {
   adminTimetableBtn.onclick = openTimetableModal;
 }
 
-async function fetchTimetableData() {
-  if (state.timetableData && state.timetableData.length > 0) return;
+async function fetchTimetableData(force = false) {
+  if (!state.authenticated) return;
+  const classId = state.currentClassId || 1;
+  if (!force && state.timetableData && state.timetableData.length > 0 && state.timetableClassId === classId) return;
 
   if (timetableCardsContainer) {
     timetableCardsContainer.innerHTML = `
@@ -1803,10 +2002,10 @@ async function fetchTimetableData() {
   }
 
   try {
-    const classId = state.currentClassId || 1;
-    const res = await fetch(`/api/classes/${classId}/timetable`);
+    const res = await apiFetch(`/api/classes/${classId}/timetable`);
     const result = await res.json();
     if (result.success) {
+      state.timetableClassId = classId;
       state.timetableData = result.data || [];
       state.timetableDays = result.days || {
         1: 'Dushanba', 2: 'Seshanba', 3: 'Chorshanba', 4: 'Payshanba', 5: 'Juma', 6: 'Shanba'
@@ -1917,7 +2116,7 @@ function renderTimetableLessons() {
 function renderTodayLessonsWidget() {
   if (!todayLessonsList) return;
 
-  const d = new Date(state.currentDate + 'T12:00:00');
+  const d = new Date(state.currentDate + 'T12:00:00+05:00');
   let dayOfWeek = d.getDay(); // 0 = Yakshanba, 1..6 = Dushanba..Shanba
   const dayName = state.timetableDays[dayOfWeek] || (dayOfWeek === 0 ? 'Yakshanba' : 'Dushanba');
 
@@ -1947,11 +2146,11 @@ function renderTodayLessonsWidget() {
 
   lessons.sort((a, b) => a.lesson_order - b.lesson_order);
 
-  // Agar dars tanlanmagan bo'lsa yoki mavjud bo'lmasa, joriy vaqtga qarab yoki 1-darsni avtomatik tanlash
+  // Agar dars tanlanmagan bo'lsa yoki mavjud bo'lmasa, Toshkent vaqtiga qarab yoki 1-darsni avtomatik tanlash
   const orderExists = lessons.some(l => l.lesson_order === state.selectedLessonOrder);
   if (!orderExists && lessons.length > 0) {
-    const now = new Date();
-    const currentMinutes = now.getHours() * 60 + now.getMinutes();
+    const tNow = getTashkentNowParts();
+    const currentMinutes = tNow.hour * 60 + tNow.minute;
     let autoLesson = lessons[0];
     for (const l of lessons) {
       const times = state.timetableTimes[l.lesson_order];
@@ -2035,6 +2234,7 @@ function renderTodayLessonsWidget() {
       showToast(`Tanlandi: ${order}-dars — "${subject}" (${teacher || 'Fan o‘qituvchisi'})`, 'info');
       renderTodayLessonsWidget();
       updateSaveBtnLabel();
+      fetchStudents();
     };
   });
 }
@@ -2071,18 +2271,19 @@ if (datePicker) {
   datePicker.onchange = () => {
     state.currentDate = datePicker.value;
     triggerHaptic('light');
-    fetchStudents();
     renderTodayLessonsWidget();
+    fetchStudents();
   };
 }
 
 if (refreshBtn) {
-  refreshBtn.onclick = () => {
+  refreshBtn.onclick = async () => {
     triggerHaptic('light');
-    fetchConfig();
-    fetchClasses();
-    fetchStudents();
-    fetchTimetableData().then(() => renderTodayLessonsWidget());
+    await fetchConfig();
+    await fetchClasses();
+    await fetchTimetableData(true);
+    renderTodayLessonsWidget();
+    await fetchStudents();
   };
 }
 
@@ -2098,8 +2299,8 @@ if (searchInput) {
 // ==========================================
 (async function init() {
   await fetchConfig();
-  await resolveAuthAndRole();
-  await fetchClasses();
-  await fetchTimetableData();
-  renderTodayLessonsWidget();
+  const ok = await resolveAuthAndRole();
+  if (ok) {
+    await fetchClasses();
+  }
 })();

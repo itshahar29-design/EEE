@@ -1,6 +1,6 @@
 # 🎓 65-maktab "EduMemory" — O‘quvchilar Davomati va Ota-onalarni Xabardor Qilish Tizimi
 
-Ushbu to‘liq ishchi tizim 65-maktab o‘quvchilari davomatini yuritish, Telegram Mini App orqali o‘qituvchilarga qulay interfeys taqdim etish va har kuni soat 14:00 da ota-onalarni avtomatik tarzda Telegram orqali xabardor qilish uchun ishlab chiqilgan.
+Ushbu to‘liq ishchi tizim 65-maktab o‘quvchilari davomatini yuritish, Telegram Mini App orqali o‘qituvchilarga qulay interfeys taqdim etish va har kuni soat 18:30 da ota-onalarni avtomatik tarzda Telegram orqali xabardor qilish uchun ishlab chiqilgan.
 
 ---
 
@@ -54,8 +54,8 @@ PORT=3000
 # Maktab nomi
 SCHOOL_NAME=65-umumiy o'rta ta'lim maktabi
 
-# Cron job vaqti (Dushanba-Shanba, soat 14:00)
-CRON_SCHEDULE=0 14 * * 1-6
+# Cron job vaqti (Dushanba-Shanba, soat 18:30)
+CRON_SCHEDULE=30 18 * * 1-6
 
 # Telegram flood limitdan himoyalanish kechikishi (ms)
 MESSAGE_DELAY_MS=50
@@ -120,7 +120,7 @@ So'ngra @BotFather orqali:
 - **💾 Davomatni saqlash** tugmasi bosilganda barcha ma'lumotlar SQLite bazasiga bitta tranzaksiya bilan saqlanadi.
 
 ### 3. Avtomatlashtirilgan xabarnoma (Cron Job):
-- Har kuni dushanbadan shanbagacha soat **14:00 da** `node-cron` avtomatik ishga tushadi.
+- Har kuni dushanbadan shanbagacha soat **18:30 da** `node-cron` avtomatik ishga tushadi.
 - Bugungi sanadagi davomat yozuvlarini tekshiradi va ota-onasi biriktirilgan barcha o'quvchilar bo'yicha chiroyli HTML formatida xabarnoma yuboradi.
 - Telegram flood limit cheklovlariga uchramaslik uchun har bir xabar oralig'ida **50 ms** kechikish mavjud.
 - Xabar namunasi:
