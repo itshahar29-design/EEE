@@ -9,6 +9,7 @@ const xlsx = require('xlsx');
 const db = require('./db.js');
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 3000;
 const BOT_TOKEN = (process.env.BOT_TOKEN || '').trim();
 if (!BOT_TOKEN) {
@@ -178,13 +179,20 @@ const upload = multer({
   limits: { fileSize: 10 * 1024 * 1024 }
 });
 
-app.use(express.json());
+app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(express.static(path.join(__dirname, 'public')));
+
+const WEBHOOK_SECRET = BOT_TOKEN
+  ? crypto.createHash('sha256').update(`${BOT_TOKEN}|edumemory-webhook`).digest('hex').slice(0, 32)
+  : null;
 
 // Webhook endpoint for Telegram updates
 app.post('/telegram-webhook', async (req, res) => {
   try {
+    if (WEBHOOK_SECRET && req.headers['x-telegram-bot-api-secret-token'] !== WEBHOOK_SECRET) {
+      return res.status(403).send('Forbidden');
+    }
     if (bot && req.body) {
       await bot.handleUpdate(req.body, res);
     }
@@ -1515,10 +1523,12 @@ app.get('/api/teachers', requireAdmin, async (req, res) => {
 app.post('/api/teachers', requireAdmin, async (req, res) => {
   try {
     const { id, full_name, phone, class_id } = req.body;
-    if (!full_name || !class_id) {
-      return res.status(400).json({ success: false, error: 'O‘qituvchi F.I.SH va biriktiriladigan sinf tanlanishi shart' });
+    const parsedClassId = parseInt(class_id, 10);
+    const parsedId = id !== undefined && id !== null && id !== '' ? parseInt(id, 10) : null;
+    if (!full_name || isNaN(parsedClassId) || (parsedId !== null && isNaN(parsedId))) {
+      return res.status(400).json({ success: false, error: 'O‘qituvchi F.I.SH va biriktiriladigan sinf to‘g‘ri tanlanishi shart' });
     }
-    const saved = await db.saveTeacher({ id, full_name, phone, class_id });
+    const saved = await db.saveTeacher({ id: parsedId, full_name, phone, class_id: parsedClassId });
     res.json({ success: true, data: saved });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -1680,6 +1690,22 @@ app.post('/api/attendance', requireStaff, async (req, res) => {
 
     if (!Array.isArray(records) || records.length === 0) {
       return res.status(400).json({ success: false, error: 'Ma\'lumotlar to‘liq emas' });
+    }
+
+    const ALLOWED_STATUSES = new Set(['keldi', 'kelmadi', 'kechikdi', 'sababli']);
+    for (const r of records) {
+      if (!r || !r.student_id || !ALLOWED_STATUSES.has(r.status)) {
+        return res.status(400).json({ success: false, error: 'Noto‘g‘ri davomat holati yoki o‘quvchi ID' });
+      }
+    }
+
+    if (req.auth.classId) {
+      const classStudents = await db.getStudentsByClass(req.auth.classId);
+      const allowedIds = new Set(classStudents.map(s => Number(s.id)));
+      const unauthorized = records.some(r => !allowedIds.has(Number(r.student_id)));
+      if (unauthorized) {
+        return res.status(403).json({ success: false, error: 'Siz faqat o‘z sinfingiz o‘quvchilari davomatini saqlashingiz mumkin.' });
+      }
     }
 
     const studentIds = records.map(r => r.student_id);

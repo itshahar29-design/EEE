@@ -625,10 +625,7 @@ async function cleanAndSetupProduction() {
     cls9A = await queryOne('SELECT id FROM classes WHERE name = ?', ['9-A']);
   }
 
-  // 2. Eski placeholder o‘qituvchilarni tozalash
-  await execute(
-    "DELETE FROM staff WHERE role = 'teacher' AND phone_norm LIKE 'teacher_%'"
-  );
+  // 2. Eski placeholder o‘qituvchilarni tozalash (o‘chirildi — telefonsiz qo‘shilgan o‘qituvchilar saqlanib qolishi uchun)
 
   // 4. Bosh Adminni kiritish yoki yangilash
   const adminPhone = process.env.ADMIN_PHONE || '+998996893228';
