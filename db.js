@@ -438,7 +438,8 @@ async function initDatabase() {
     const sqliteCols = sqliteDb.prepare("PRAGMA table_info(attendance)").all();
     const hasLessonOrder = sqliteCols.some(c => c.name === 'lesson_order');
     if (!hasLessonOrder) {
-      const migrateTx = sqliteDb.transaction(() => {
+      sqliteDb.exec('BEGIN IMMEDIATE');
+      try {
         sqliteDb.exec(`
           CREATE TABLE attendance_new (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -462,8 +463,11 @@ async function initDatabase() {
           CREATE INDEX IF NOT EXISTS idx_sqlite_attendance_date ON attendance(date);
           CREATE INDEX IF NOT EXISTS idx_sqlite_attendance_date_lesson ON attendance(date, lesson_order);
         `);
-      });
-      migrateTx();
+        sqliteDb.exec('COMMIT');
+      } catch (migErr) {
+        try { sqliteDb.exec('ROLLBACK'); } catch (_) {}
+        throw migErr;
+      }
       console.log('🔄 SQLite attendance jadvali darslar kesimiga migratsiya qilindi');
     } else {
       sqliteDb.exec('CREATE INDEX IF NOT EXISTS idx_sqlite_attendance_date_lesson ON attendance(date, lesson_order);');
