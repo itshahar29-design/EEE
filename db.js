@@ -339,7 +339,7 @@ async function initDatabase() {
 
     // PostgreSQL mavjud jadvalni lesson_order ustuniga migratsiya qilish
     const pgColCheck = await pgPool.query(
-      `SELECT column_name FROM information_schema.columns WHERE table_name = 'attendance' AND column_name = 'lesson_order'`
+      `SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'attendance' AND column_name = 'lesson_order'`
     );
     if (pgColCheck.rows.length === 0) {
       await pgPool.query(`

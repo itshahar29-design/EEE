@@ -1413,6 +1413,9 @@ app.post('/api/classes', requireAdmin, async (req, res) => {
 app.get('/api/classes/:id/students', requireStaff, async (req, res) => {
   try {
     const classId = parseInt(req.params.id, 10);
+    if (isNaN(classId)) {
+      return res.status(400).json({ success: false, error: 'Noto‘g‘ri sinf ID' });
+    }
     if (req.auth.role === 'teacher' && req.auth.classId && req.auth.classId !== classId) {
       return res.status(403).json({ success: false, error: 'Siz faqat o‘zingizga biriktirilgan sinfni ko‘rishingiz mumkin.' });
     }
@@ -1443,10 +1446,11 @@ app.get('/api/classes/:id/students', requireStaff, async (req, res) => {
 app.post('/api/students', requireAdmin, async (req, res) => {
   try {
     const { full_name, class_id, parent_phone } = req.body;
-    if (!full_name || !class_id) {
+    const parsedClassId = parseInt(class_id, 10);
+    if (!full_name || isNaN(parsedClassId)) {
       return res.status(400).json({ success: false, error: 'F.I.SH va sinf tanlanishi shart' });
     }
-    const newStudent = await db.createStudent({ full_name, class_id: parseInt(class_id, 10), parent_phone });
+    const newStudent = await db.createStudent({ full_name, class_id: parsedClassId, parent_phone });
     res.json({ success: true, data: newStudent });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -1458,7 +1462,11 @@ app.put('/api/students/:id', requireAdmin, async (req, res) => {
   try {
     const studentId = parseInt(req.params.id, 10);
     const { full_name, class_id, parent_phone } = req.body;
-    const updated = await db.updateStudent(studentId, { full_name, class_id: parseInt(class_id, 10), parent_phone });
+    const parsedClassId = parseInt(class_id, 10);
+    if (isNaN(studentId) || !full_name || isNaN(parsedClassId)) {
+      return res.status(400).json({ success: false, error: 'Noto‘g‘ri o‘quvchi yoki sinf ma‘lumoti' });
+    }
+    const updated = await db.updateStudent(studentId, { full_name, class_id: parsedClassId, parent_phone });
     res.json({ success: true, data: updated });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -1469,6 +1477,9 @@ app.put('/api/students/:id', requireAdmin, async (req, res) => {
 app.delete('/api/students/:id', requireAdmin, async (req, res) => {
   try {
     const studentId = parseInt(req.params.id, 10);
+    if (isNaN(studentId)) {
+      return res.status(400).json({ success: false, error: 'Noto‘g‘ri o‘quvchi ID' });
+    }
     await db.deleteStudent(studentId);
     res.json({ success: true, message: 'O‘quvchi o‘chirildi' });
   } catch (err) {
@@ -1480,6 +1491,9 @@ app.delete('/api/students/:id', requireAdmin, async (req, res) => {
 app.post('/api/students/:id/phone', requireAdmin, async (req, res) => {
   try {
     const studentId = parseInt(req.params.id, 10);
+    if (isNaN(studentId)) {
+      return res.status(400).json({ success: false, error: 'Noto‘g‘ri o‘quvchi ID' });
+    }
     const { phone } = req.body;
     const updated = await db.updateStudentParentPhone(studentId, phone);
     res.json({ success: true, data: updated });
@@ -1514,6 +1528,9 @@ app.post('/api/teachers', requireAdmin, async (req, res) => {
 app.delete('/api/teachers/:id', requireAdmin, async (req, res) => {
   try {
     const teacherId = parseInt(req.params.id, 10);
+    if (isNaN(teacherId)) {
+      return res.status(400).json({ success: false, error: 'Noto‘g‘ri o‘qituvchi ID' });
+    }
     await db.deleteTeacher(teacherId);
     res.json({ success: true, message: 'O‘qituvchi o‘chirildi' });
   } catch (err) {
@@ -1548,6 +1565,9 @@ app.post('/api/backup/restore', requireAdmin, async (req, res) => {
 app.get('/api/classes/:id/timetable', requireStaff, async (req, res) => {
   try {
     const classId = parseInt(req.params.id, 10);
+    if (isNaN(classId)) {
+      return res.status(400).json({ success: false, error: 'Noto‘g‘ri sinf ID' });
+    }
     if (req.auth.role === 'teacher' && req.auth.classId && req.auth.classId !== classId) {
       return res.status(403).json({ success: false, error: 'Siz faqat o‘z sinfingiz dars jadvalini ko‘rishingiz mumkin.' });
     }

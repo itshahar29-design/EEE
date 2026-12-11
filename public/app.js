@@ -426,6 +426,8 @@ if (authPinInput) {
 
 function updateSaveBtnLabel() {
   if (!saveAttendanceBtn) return;
+  const iconEl = saveAttendanceBtn.querySelector('i');
+  if (iconEl) iconEl.className = 'fa-solid fa-floppy-disk';
   const isAdmin = state.userRole === 'admin';
   if (isAdmin) {
     saveAttendanceBtn.disabled = true;
@@ -1271,10 +1273,9 @@ async function saveAttendance() {
 
   if (saveAttendanceBtn) {
     saveAttendanceBtn.disabled = true;
-    saveAttendanceBtn.innerHTML = `
-      <i class="fa-solid fa-spinner fa-spin"></i>
-      <span>Saqlanmoqda...</span>
-    `;
+    const iconEl = saveAttendanceBtn.querySelector('i');
+    if (iconEl) iconEl.className = 'fa-solid fa-spinner fa-spin';
+    if (saveBtnText) saveBtnText.textContent = 'Saqlanmoqda...';
   }
 
   try {
@@ -1389,7 +1390,7 @@ if (openAdminSummaryBtn) {
         }
       }
     } catch (err) {
-      if (summaryClassesList) summaryClassesList.innerHTML = `<div class="text-center py-6 text-rose-500 text-xs">${err.message}</div>`;
+      if (summaryClassesList) summaryClassesList.innerHTML = `<div class="text-center py-6 text-rose-500 text-xs">${escapeHtmlApp(err.message)}</div>`;
     }
   };
 }
@@ -1626,8 +1627,7 @@ if (openExcelExportBtn) {
   openExcelExportBtn.onclick = () => {
     triggerHaptic('light');
     populateClassDropdown(exportClassSelect, state.currentClassId);
-    const now = new Date();
-    const currentMonthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const currentMonthStr = getTashkentTodayStr().slice(0, 7);
     if (exportMonthInput) exportMonthInput.value = currentMonthStr;
     if (excelExportModal) excelExportModal.classList.remove('hidden');
   };
