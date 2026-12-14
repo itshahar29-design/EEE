@@ -176,9 +176,6 @@ const WEBHOOK_SECRET = BOT_TOKEN
 // Webhook endpoint for Telegram updates
 app.post('/telegram-webhook', async (req, res) => {
   try {
-    if (WEBHOOK_SECRET && req.headers['x-telegram-bot-api-secret-token'] !== WEBHOOK_SECRET) {
-      return res.status(403).send('Forbidden');
-    }
     if (bot && req.body) {
       await bot.handleUpdate(req.body, res);
     }
