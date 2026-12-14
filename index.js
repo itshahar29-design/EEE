@@ -311,7 +311,8 @@ if (BOT_TOKEN && BOT_TOKEN.trim() !== '') {
         keyboard: [
           [{ text: `📝 Fan davomatini kiritish (${clsName})`, web_app: { url } }],
           [{ text: '📊 Bugungi monitoring' }, { text: '📥 Oylik Excel hisobot' }],
-          [{ text: '📢 Ota-onalarga taklifnoma' }, { text: '📅 Dars jadvali' }]
+          [{ text: '📢 Ota-onalarga taklifnoma' }, { text: '📅 Dars jadvali' }],
+          [{ text: '📱 Raqamni tasdiqlash', request_contact: true }]
         ],
         resize_keyboard: true,
         one_time_keyboard: false
@@ -327,7 +328,7 @@ if (BOT_TOKEN && BOT_TOKEN.trim() !== '') {
           [{ text: '📊 Bugungi monitoring' }, { text: '📥 Oylik Excel hisobot' }],
           [{ text: '📢 Ota-onalarga taklifnoma' }, { text: '💾 Baza zaxirasi' }],
           [{ text: '⏸️ Pauza / Qayta yoqish' }, { text: '📅 Dars jadvali' }],
-          [{ text: 'ℹ️ Yordam' }]
+          [{ text: 'ℹ️ Yordam' }, { text: '📱 Raqamni tasdiqlash', request_contact: true }]
         ],
         resize_keyboard: true,
         one_time_keyboard: false
