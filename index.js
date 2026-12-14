@@ -1038,8 +1038,13 @@ if (BOT_TOKEN && BOT_TOKEN.trim() !== '') {
       });
     }
 
-    process.once('SIGINT', () => bot && bot.stop('SIGINT'));
-    process.once('SIGTERM', () => bot && bot.stop('SIGTERM'));
+    const stopBot = (signal) => {
+      try {
+        if (bot) bot.stop(signal);
+      } catch (_) {}
+    };
+    process.once('SIGINT', () => stopBot('SIGINT'));
+    process.once('SIGTERM', () => stopBot('SIGTERM'));
 
   } catch (err) {
     console.error('⚠️ Telegraf xatosi:', err.message);
