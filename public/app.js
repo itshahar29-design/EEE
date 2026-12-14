@@ -217,14 +217,10 @@ const downloadBackupBtn = document.getElementById('downloadBackupBtn');
 const triggerRestoreBtn = document.getElementById('triggerRestoreBtn');
 const restoreBackupFileInput = document.getElementById('restoreBackupFileInput');
 
-// Auth / PIN modal
+// Auth modal
 const authModal = document.getElementById('authModal');
-const authPinSection = document.getElementById('authPinSection');
 const authBlockedSection = document.getElementById('authBlockedSection');
 const authBlockedMessage = document.getElementById('authBlockedMessage');
-const authPinInput = document.getElementById('authPinInput');
-const authErrorText = document.getElementById('authErrorText');
-const submitAuthPinBtn = document.getElementById('submitAuthPinBtn');
 
 // Muzlatish holati banneri (Time-Lock)
 const freezeBanner = document.getElementById('freezeBanner');
@@ -310,36 +306,14 @@ function showToast(message, type = 'success') {
 }
 
 // ==========================================
-// 4. AVTOMATIK ROL VA FOYDALANUVCHI ANIQLASH (TELEGRAM INITDATA / PIN)
+// 4. AVTOMATIK ROL VA FOYDALANUVCHI ANIQLASH (TELEGRAM INITDATA / BRAUZER)
 // ==========================================
-function showAuthModal(requiresPin, errorMsg = '') {
+function showAuthModal(_requiresPin, errorMsg = '') {
   if (!authModal) return;
   authModal.classList.remove('hidden');
-
-  if (tg?.initData) {
-    if (authPinSection) authPinSection.classList.add('hidden');
-    if (authBlockedSection) authBlockedSection.classList.remove('hidden');
-    if (authBlockedMessage) {
-      authBlockedMessage.textContent = errorMsg || 'Sizning Telegram akkauntingiz maktab xodimi sifatida ro‘yxatga olinmagan. Botda /start bosib telefon raqamingizni tasdiqlang.';
-    }
-  } else if (requiresPin) {
-    if (authPinSection) authPinSection.classList.remove('hidden');
-    if (authBlockedSection) authBlockedSection.classList.add('hidden');
-    if (authErrorText) {
-      if (errorMsg) {
-        authErrorText.textContent = errorMsg;
-        authErrorText.classList.remove('hidden');
-      } else {
-        authErrorText.classList.add('hidden');
-      }
-    }
-    setTimeout(() => authPinInput?.focus(), 50);
-  } else {
-    if (authPinSection) authPinSection.classList.add('hidden');
-    if (authBlockedSection) authBlockedSection.classList.remove('hidden');
-    if (authBlockedMessage) {
-      authBlockedMessage.textContent = errorMsg || 'Tizimga kirish faqat Telegram bot (@EduMemorBot) orqali ruxsat etilgan.';
-    }
+  if (authBlockedSection) authBlockedSection.classList.remove('hidden');
+  if (authBlockedMessage) {
+    authBlockedMessage.textContent = errorMsg || 'Sizning Telegram akkauntingiz maktab xodimi sifatida ro‘yxatga olinmagan. Botda /start bosib telefon raqamingizni tasdiqlang.';
   }
 }
 
@@ -365,63 +339,9 @@ async function resolveAuthAndRole() {
   } catch (err) {
     console.warn('Auth tekshiruvida xatolik:', err);
     state.authenticated = false;
-    showAuthModal(true, 'Server bilan aloqa o‘rnatilmadi.');
+    showAuthModal(false, 'Server bilan aloqa o‘rnatilmadi.');
     return false;
   }
-}
-
-async function handlePinLogin() {
-  const pin = authPinInput?.value.trim() || '';
-  if (!pin) {
-    if (authErrorText) {
-      authErrorText.textContent = 'PIN-kodni kiriting';
-      authErrorText.classList.remove('hidden');
-    }
-    return;
-  }
-  if (submitAuthPinBtn) {
-    submitAuthPinBtn.disabled = true;
-    submitAuthPinBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Tekshirilmoqda...';
-  }
-  try {
-    const res = await fetch('/api/auth/pin', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pin })
-    });
-    const data = await res.json();
-    if (res.ok && data.success && data.token) {
-      state.authToken = data.token;
-      sessionStorage.setItem('edumemory_auth_token', data.token);
-      if (authPinInput) authPinInput.value = '';
-      if (authModal) authModal.classList.add('hidden');
-      await resolveAuthAndRole();
-      await fetchClasses();
-    } else {
-      if (authErrorText) {
-        authErrorText.textContent = data.error || 'PIN-kod noto‘g‘ri!';
-        authErrorText.classList.remove('hidden');
-      }
-      triggerHaptic('error');
-    }
-  } catch (err) {
-    if (authErrorText) {
-      authErrorText.textContent = 'Server bilan bog‘lanishda xatolik';
-      authErrorText.classList.remove('hidden');
-    }
-  } finally {
-    if (submitAuthPinBtn) {
-      submitAuthPinBtn.disabled = false;
-      submitAuthPinBtn.innerHTML = '<i class="fa-solid fa-right-to-bracket"></i> Tizimga kirish';
-    }
-  }
-}
-
-if (submitAuthPinBtn) submitAuthPinBtn.onclick = handlePinLogin;
-if (authPinInput) {
-  authPinInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') handlePinLogin();
-  });
 }
 
 function updateSaveBtnLabel() {

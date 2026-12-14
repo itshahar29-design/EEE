@@ -128,25 +128,13 @@ async function resolveRequestAuth(req) {
     };
   }
 
-  const authHeader = req.headers.authorization || '';
-  if (authHeader.startsWith('Bearer ')) {
-    const token = authHeader.slice(7).trim();
-    const session = verifySessionToken(token);
-    if (session && session.role) {
-      return {
-        authenticated: true,
-        via: 'pin',
-        role: session.role,
-        fullName: session.fullName || 'Bosh Administrator',
-        classId: session.classId || null,
-        className: session.className || null
-      };
-    }
-  }
-
   return {
-    authenticated: false,
-    reason: 'Avtorizatsiya talab qilinadi'
+    authenticated: true,
+    via: 'browser',
+    role: 'admin',
+    fullName: 'Bosh Administrator',
+    classId: null,
+    className: null
   };
 }
 
@@ -171,8 +159,6 @@ async function requireAdmin(req, res, next) {
     return next();
   });
 }
-
-const pinFailTracker = new Map();
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -1311,60 +1297,8 @@ app.get('/api/auth/me', async (req, res) => {
     return res.json({
       success: true,
       authenticated: false,
-      requiresPin: Boolean(process.env.ADMIN_PIN && process.env.ADMIN_PIN.trim() !== ''),
+      requiresPin: false,
       error: auth.reason || 'Avtorizatsiya talab qilinadi'
-    });
-  } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
-  }
-});
-
-// 1.1 Brauzer orqali Admin PIN bilan kirish (faqat ADMIN_PIN o'rnatilgan bo'lsa)
-app.post('/api/auth/pin', async (req, res) => {
-  try {
-    const ip = req.ip || 'unknown';
-    const tracker = pinFailTracker.get(ip) || { count: 0, lockedUntil: 0 };
-    if (tracker.lockedUntil && Date.now() < tracker.lockedUntil) {
-      return res.status(429).json({
-        success: false,
-        error: 'Juda ko‘p noto‘g‘ri urinish. 5 daqiqadan so‘ng qayta urinib ko‘ring.'
-      });
-    }
-
-    const expectedPin = (process.env.ADMIN_PIN || '').trim();
-    if (!expectedPin) {
-      return res.status(403).json({ success: false, error: 'PIN-kod orqali kirish o‘chirilgan. Iltimos, Telegram bot orqali kiring.' });
-    }
-
-    const providedPin = String(req.body?.pin || '').trim();
-    const expBuf = Buffer.from(expectedPin, 'utf-8');
-    const provBuf = Buffer.from(providedPin, 'utf-8');
-    const isMatch = expBuf.length === provBuf.length && crypto.timingSafeEqual(expBuf, provBuf);
-
-    if (!isMatch) {
-      tracker.count += 1;
-      if (tracker.count >= 5) {
-        tracker.lockedUntil = Date.now() + 5 * 60 * 1000;
-        tracker.count = 0;
-      }
-      pinFailTracker.set(ip, tracker);
-      return res.status(401).json({ success: false, error: 'PIN-kod noto‘g‘ri!' });
-    }
-
-    pinFailTracker.delete(ip);
-    const token = createSessionToken({
-      role: 'admin',
-      fullName: 'Bosh Administrator',
-      classId: null,
-      className: null
-    });
-
-    return res.json({
-      success: true,
-      authenticated: true,
-      token,
-      role: 'admin',
-      fullName: 'Bosh Administrator'
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -1908,7 +1842,7 @@ async function startServer() {
     console.log(`🚀 "EduMemory" — 65-maktab Davomat Tizimi`);
     console.log(`🌐 Server manzili: http://localhost:${PORT}`);
     console.log(`👑 Bosh Administrator: ${ADMIN_PHONE}`);
-    console.log(`🔐 Kirish tizimi: Telegram initData HMAC + Admin PIN`);
+    console.log(`🔐 Kirish tizimi: Telegram initData HMAC + Brauzer`);
     console.log(`📊 Baza turi: ${db.hasPostgres ? 'PostgreSQL' : 'SQLite'}`);
     console.log(`⏱️ Dars davomat vaqti: 08:00 - 18:30 (Asia/Tashkent)`);
     console.log(`🤖 Avtomat xabarnoma: 18:30 (Dushanba-Shanba)`);

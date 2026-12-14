@@ -636,7 +636,7 @@
     </div>
   </div>
 
-  <!-- MODAL: AVTORIZATSIYA / ADMIN PIN -->
+  <!-- MODAL: AVTORIZATSIYA -->
   <div id="authModal" class="fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-sm flex items-center justify-center p-4 hidden">
     <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-200">
       <div class="flex items-center gap-2.5 mb-3">
@@ -649,31 +649,7 @@
         </div>
       </div>
 
-      <div id="authPinSection" class="space-y-3">
-        <p class="text-xs text-slate-600 leading-relaxed">
-          Brauzer orqali kirish uchun <b>Administrator PIN-kodini</b> kiriting yoki Telegramda <b>@EduMemorBot</b> orqali Mini App’ni oching.
-        </p>
-        <div>
-          <label class="block text-xs font-semibold text-slate-700 mb-1">Admin PIN-kod:</label>
-          <input 
-            type="password" 
-            id="authPinInput" 
-            inputmode="numeric"
-            placeholder="••••"
-            class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm text-center tracking-widest font-bold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
-        </div>
-        <p id="authErrorText" class="text-[11px] text-rose-600 font-semibold hidden"></p>
-        <button 
-          id="submitAuthPinBtn" 
-          type="button"
-          class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 rounded-xl text-xs transition active:scale-95 flex items-center justify-center gap-1.5"
-        >
-          <i class="fa-solid fa-right-to-bracket"></i> Tizimga kirish
-        </button>
-      </div>
-
-      <div id="authBlockedSection" class="hidden space-y-2.5">
+      <div id="authBlockedSection" class="space-y-2.5">
         <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed" id="authBlockedMessage">
           Ushbu Telegram akkaunt maktab xodimi sifatida ro‘yxatga olinmagan. Botda <b>/start</b> bosib telefon raqamingizni tasdiqlang.
         </div>
